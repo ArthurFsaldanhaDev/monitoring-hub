@@ -28,10 +28,13 @@
 const MODAL_LAYOUT_STORAGE_KEY = "painel_clock_layout";
 const MODAL_LAYOUT_LEAVE_MS = 130;
 const MODAL_LAYOUT_ENTER_MS = 170;
+const MODAL_TRANSITION_FALLBACK_MS = 280;
 const OPERATION_VIEW_ENTER_MS = 260;
 const CRITICAL_NOTIFICATION_THRESHOLD_MS = 72 * 60 * 60 * 1000;
 const OPERATION_NOTIFICATIONS_IDLE_MS = 30 * 1000;
 const DISMISSED_NOTIFICATIONS_STORAGE_KEY = "painel_dismissed_notifications";
+let cancelPendingModalClose = null;
+let modalOpenFrameId = null;
 
 function nowMs() {
   return performance.now();
@@ -80,6 +83,7 @@ const elements = {
   loadingOverlay: document.getElementById("loadingOverlay"),
   loadingText: document.getElementById("loadingText"),
   companyModal: document.getElementById("companyModal"),
+  modalContent: document.querySelector("#companyModal .modal-content"),
   closeModalButton: document.getElementById("closeModalButton"),
   modalTitle: document.getElementById("modalTitle"),
   modalSubtitle: document.getElementById("modalSubtitle"),
@@ -1141,7 +1145,7 @@ function createCompanyCard(company) {
       setFeedback("Puxe o status antes de abrir os detalhes da empresa.", "warning");
       return;
     }
-    openModal(company.id);
+    openModal(company.id, { triggerElement: card });
   };
 
   card.addEventListener("click", openDetails);
@@ -1382,12 +1386,98 @@ async function pullStatus(forceRefresh = false, clickStartedAt = nowMs()) {
   }
 }
 
+function prefersReducedModalMotion() {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function cancelModalOpenFrame() {
+  if (modalOpenFrameId !== null) {
+    window.cancelAnimationFrame(modalOpenFrameId);
+    modalOpenFrameId = null;
+  }
+}
+
+function setModalTransitionOrigin(triggerElement) {
+  if (!elements.modalContent) {
+    return;
+  }
+
+  if (!(triggerElement instanceof HTMLElement)) {
+    elements.modalContent.style.setProperty("--modal-origin-x", "50%");
+    elements.modalContent.style.setProperty("--modal-origin-y", "50%");
+    return;
+  }
+
+  const triggerRect = triggerElement.getBoundingClientRect();
+  const modalRect = elements.modalContent.getBoundingClientRect();
+  const originX = Math.min(
+    Math.max(triggerRect.left + triggerRect.width / 2 - modalRect.left, 0),
+    modalRect.width,
+  );
+  const originY = Math.min(
+    Math.max(triggerRect.top + triggerRect.height / 2 - modalRect.top, 0),
+    modalRect.height,
+  );
+
+  elements.modalContent.style.setProperty("--modal-origin-x", `${Math.round(originX)}px`);
+  elements.modalContent.style.setProperty("--modal-origin-y", `${Math.round(originY)}px`);
+}
+
+function finishModalClose() {
+  cancelPendingModalClose?.();
+  cancelPendingModalClose = null;
+  elements.companyModal.classList.add("hidden");
+  elements.companyModal.classList.remove("is-closing");
+  state.selectedCompanyId = null;
+}
+
+function waitForModalClose() {
+  let finished = false;
+
+  const finish = () => {
+    if (finished) {
+      return;
+    }
+    finished = true;
+    elements.modalContent?.removeEventListener("transitionend", handleTransitionEnd);
+    window.clearTimeout(fallbackTimer);
+    finishModalClose();
+  };
+
+  const handleTransitionEnd = (event) => {
+    if (event.target === elements.modalContent && event.propertyName === "transform") {
+      finish();
+    }
+  };
+
+  const fallbackTimer = window.setTimeout(finish, MODAL_TRANSITION_FALLBACK_MS);
+  elements.modalContent?.addEventListener("transitionend", handleTransitionEnd);
+
+  return () => {
+    finished = true;
+    elements.modalContent?.removeEventListener("transitionend", handleTransitionEnd);
+    window.clearTimeout(fallbackTimer);
+  };
+}
+
 function closeModal() {
+  if (elements.companyModal.classList.contains("hidden") || elements.companyModal.classList.contains("is-closing")) {
+    return;
+  }
+
   closeModalExportMenu();
   setModalExportFeedback("");
-  elements.companyModal.classList.add("hidden");
+  cancelModalOpenFrame();
+  elements.companyModal.classList.add("is-closing");
+  elements.companyModal.classList.remove("is-open");
   elements.companyModal.setAttribute("aria-hidden", "true");
-  state.selectedCompanyId = null;
+
+  if (prefersReducedModalMotion() || !elements.modalContent) {
+    finishModalClose();
+    return;
+  }
+
+  cancelPendingModalClose = waitForModalClose();
 }
 
 function openModal(companyId, options = {}) {
@@ -1409,8 +1499,26 @@ function openModal(companyId, options = {}) {
   renderModalCards();
   updateModalFilterButtons();
 
+  cancelPendingModalClose?.();
+  cancelPendingModalClose = null;
+  cancelModalOpenFrame();
+  elements.companyModal.classList.remove("is-open", "is-closing");
   elements.companyModal.classList.remove("hidden");
   elements.companyModal.setAttribute("aria-hidden", "false");
+  setModalTransitionOrigin(options.triggerElement);
+
+  if (prefersReducedModalMotion()) {
+    elements.companyModal.classList.add("is-open");
+  } else {
+    // Forca somente uma leitura de layout para separar os estados inicial e aberto.
+    void elements.companyModal.offsetWidth;
+    modalOpenFrameId = window.requestAnimationFrame(() => {
+      modalOpenFrameId = null;
+      if (!elements.companyModal.classList.contains("hidden")) {
+        elements.companyModal.classList.add("is-open");
+      }
+    });
+  }
 
   if (options.highlightClockCodeKey) {
     window.setTimeout(() => {

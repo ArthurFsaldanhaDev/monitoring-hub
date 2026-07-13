@@ -1796,9 +1796,15 @@ h2 {
 }
 
 .modal {
+  --modal-origin-x: 50%;
+  --modal-origin-y: 50%;
   position: fixed;
   inset: 0;
   z-index: 110;
+}
+
+.modal.is-closing {
+  pointer-events: none;
 }
 
 .modal-backdrop {
@@ -1809,6 +1815,8 @@ h2 {
     rgba(1, 8, 25, 0.72);
   backdrop-filter: blur(8px) saturate(138%) brightness(0.88);
   -webkit-backdrop-filter: blur(8px) saturate(138%) brightness(0.88);
+  opacity: 0;
+  transition: opacity 190ms ease-out;
 }
 
 .modal-content {
@@ -1832,6 +1840,22 @@ h2 {
   -webkit-backdrop-filter: blur(36px) saturate(180%) brightness(1.02);
   display: grid;
   grid-template-rows: auto auto 1fr;
+  opacity: 0;
+  transform: translateY(10px) scale(0.97);
+  transform-origin: var(--modal-origin-x) var(--modal-origin-y);
+  transition:
+    opacity 180ms ease-out,
+    transform 210ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+.modal.is-open .modal-backdrop {
+  opacity: 1;
+}
+
+.modal.is-open .modal-content {
+  opacity: 1;
+  transform: translateY(0) scale(1);
 }
 
 .modal-content::before {

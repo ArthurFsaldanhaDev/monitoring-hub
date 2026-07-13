@@ -1,6 +1,6 @@
 {
   "name": "painel-monitoria-electron",
-  "version": "1.0.29",
+  "version": "1.0.30",
   "description": "Aplicativo desktop Windows para o Monitoring Hub.",
   "main": "main.js",
   "author": "",
