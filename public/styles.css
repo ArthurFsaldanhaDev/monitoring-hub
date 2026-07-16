@@ -1098,7 +1098,7 @@ h2 {
   overflow-y: auto;
   padding-right: 2px;
   display: grid;
-  gap: 6px;
+  gap: 8px;
   align-content: start;
   scrollbar-width: thin;
   scrollbar-color: rgba(102, 184, 255, 0.62) rgba(1, 12, 30, 0.24);
@@ -1122,17 +1122,17 @@ h2 {
 .operation-notifications-empty {
   margin: 0;
   border-radius: 15px;
-  border: 1px solid rgba(255, 79, 112, 0.3);
+  border: 1px solid rgba(255, 79, 112, 0.24);
   background: linear-gradient(135deg, rgba(6, 27, 56, 0.58), rgba(8, 36, 76, 0.38));
 }
 
 .operation-notification-item {
   position: relative;
-  padding: 8px 9px;
+  min-height: 72px;
+  padding: 11px 36px 11px 12px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 7px;
-  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
   cursor: pointer;
   transition: transform 0.22s var(--ease-premium), border-color 0.22s var(--ease-premium), background 0.22s var(--ease-premium), box-shadow 0.22s var(--ease-premium);
 }
@@ -1156,13 +1156,16 @@ h2 {
 .operation-notification-content {
   min-width: 0;
   display: grid;
-  gap: 3px;
+  gap: 6px;
 }
 
 .operation-notification-dismiss {
+  position: absolute;
+  top: 10px;
+  right: 10px;
   width: 20px;
   height: 20px;
-  margin: -2px -3px 0 0;
+  margin: 0;
   border: 1px solid rgba(255, 127, 149, 0.24);
   border-radius: 999px;
   background: rgba(255, 79, 112, 0.08);
@@ -1194,23 +1197,21 @@ h2 {
   margin: 0;
   min-width: 0;
   color: var(--text-main);
-  font-size: 0.75rem;
-  font-weight: 500;
-  line-height: 1.2;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: normal;
 }
 
 .operation-notification-item p {
   margin: 0;
   min-width: 0;
   color: var(--text-soft);
-  font-size: 0.66rem;
-  line-height: 1.25;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 0.7rem;
+  line-height: 1.35;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
 }
 
 .operation-notifications-empty {

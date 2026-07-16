@@ -31,6 +31,7 @@ const MODAL_LAYOUT_ENTER_MS = 170;
 const MODAL_TRANSITION_FALLBACK_MS = 280;
 const OPERATION_VIEW_ENTER_MS = 260;
 const CRITICAL_NOTIFICATION_THRESHOLD_MS = 72 * 60 * 60 * 1000;
+const CRITICAL_NOTIFICATION_THRESHOLD_DAYS = CRITICAL_NOTIFICATION_THRESHOLD_MS / (24 * 60 * 60 * 1000);
 const OPERATION_NOTIFICATIONS_IDLE_MS = 30 * 1000;
 const DISMISSED_NOTIFICATIONS_STORAGE_KEY = "painel_dismissed_notifications";
 let cancelPendingModalClose = null;
@@ -273,26 +274,65 @@ function isNotificationDismissed(notificationKey) {
   return Boolean(getDismissedNotificationsState().items?.[notificationKey]);
 }
 
-function dismissCriticalNotification(notificationKey) {
-  if (!notificationKey) {
+function dismissCriticalNotifications(notificationKeys) {
+  const keys = Array.isArray(notificationKeys) ? notificationKeys.filter(Boolean) : [];
+  if (!keys.length) {
     return;
   }
 
   const dismissedState = getDismissedNotificationsState();
-  dismissedState.items[notificationKey] = true;
+  keys.forEach((notificationKey) => {
+    dismissedState.items[notificationKey] = true;
+  });
   try {
     localStorage.setItem(DISMISSED_NOTIFICATIONS_STORAGE_KEY, JSON.stringify(dismissedState));
   } catch {
     // A UI ainda remove a notificacao em memoria mesmo se a persistencia local falhar.
   }
 
-  state.criticalNotifications = state.criticalNotifications.filter(
-    (notification) => notification.dismissKey !== notificationKey,
-  );
-  renderOperationNotifications();
+  updateCriticalNotifications();
 }
 
-function getCriticalClockNotifications() {
+function shortenNotificationCompanyName(companyName, maxLength = 20) {
+  const fullName = String(companyName || "-").trim().replace(/\s+/g, " ");
+  if (fullName.length <= maxLength) {
+    return fullName;
+  }
+
+  const words = fullName.split(" ");
+  const selectedWords = [];
+  for (const word of words) {
+    const candidate = [...selectedWords, word].join(" ");
+    if (candidate.length > maxLength) {
+      break;
+    }
+    selectedWords.push(word);
+  }
+
+  // Evita terminar o nome curto com conectivos sem a palavra seguinte.
+  while (selectedWords.length > 1 && /^(?:D[AEOS]|E)$/i.test(selectedWords.at(-1))) {
+    selectedWords.pop();
+  }
+
+  return selectedWords.join(" ") || words[0];
+}
+
+function buildLongOfflineClocksNotification(companyName, offlineCount, thresholdDays) {
+  const count = Number(offlineCount) || 0;
+  const days = Number(thresholdDays) || 0;
+  const dayLabel = days === 1 ? "dia" : "dias";
+  const fullTitle = String(companyName || "-").trim().replace(/\s+/g, " ");
+  return {
+    title: shortenNotificationCompanyName(fullTitle),
+    fullTitle,
+    body:
+      count === 1
+        ? `1 relógio há mais de ${days} ${dayLabel} sem comunicação`
+        : `${count} relógios há mais de ${days} ${dayLabel} sem comunicação`,
+  };
+}
+
+function getCriticalCompanyNotifications() {
   const now = Date.now();
   const notifications = [];
   getDismissedNotificationsState();
@@ -300,6 +340,7 @@ function getCriticalClockNotifications() {
   state.companies.forEach((company) => {
     const status = getStatus(company.id);
     const clocks = Array.isArray(status?.clocks) ? status.clocks : [];
+    const criticalClocks = [];
 
     clocks.forEach((clock) => {
       const lastCollectionMs = parseLastCollectionTimestamp(getClockLastCollectionValue(clock));
@@ -317,54 +358,66 @@ function getCriticalClockNotifications() {
         return;
       }
 
-      notifications.push({
-        companyId: company.id,
-        companySystem: String(company.system || status?.system || "-"),
-        companyName: String(company.name || "-"),
-        clockName: String(clock?.name || "-"),
-        clockCode: String(clock?.code ?? "-"),
-        clockCodeKey: normalizeClockCodeKey(clock?.code),
+      criticalClocks.push({
         dismissKey,
         lastCollectionMs,
       });
     });
+
+    if (criticalClocks.length) {
+      const content = buildLongOfflineClocksNotification(
+        company.name,
+        criticalClocks.length,
+        CRITICAL_NOTIFICATION_THRESHOLD_DAYS,
+      );
+      notifications.push({
+        companyId: company.id,
+        companySystem: String(company.system || status?.system || "-"),
+        companyName: String(company.name || "-"),
+        title: content.title,
+        fullTitle: content.fullTitle,
+        body: content.body,
+        dismissKeys: criticalClocks.map((clock) => clock.dismissKey),
+        lastCollectionMs: Math.min(...criticalClocks.map((clock) => clock.lastCollectionMs)),
+      });
+    }
   });
 
   return notifications.sort((a, b) => a.lastCollectionMs - b.lastCollectionMs);
 }
 
 function createOperationNotificationItem(notification) {
+  const fullCompanyName = notification.fullTitle || notification.companyName || notification.title;
   const item = document.createElement("article");
   item.className = "operation-notification-item";
   item.setAttribute("role", "listitem");
   item.setAttribute("tabindex", "0");
-  item.setAttribute("aria-label", `Abrir ${notification.clockName} em ${notification.companyName}`);
+  item.setAttribute("aria-label", `Abrir relógios sem comunicação de ${fullCompanyName}`);
 
   const content = document.createElement("div");
   content.className = "operation-notification-content";
 
-  const clockName = document.createElement("h3");
-  clockName.textContent = notification.clockName;
+  const title = document.createElement("h3");
+  title.textContent = notification.title;
+  title.title = fullCompanyName;
+  title.setAttribute("aria-label", fullCompanyName);
 
   const details = document.createElement("p");
-  details.textContent = `Código ${notification.clockCode}`;
-
-  const company = document.createElement("p");
-  company.textContent = notification.companyName;
+  details.textContent = notification.body;
 
   const dismissButton = document.createElement("button");
   dismissButton.type = "button";
   dismissButton.className = "operation-notification-dismiss";
-  dismissButton.setAttribute("aria-label", `Dispensar notificação de ${notification.clockName}`);
+  dismissButton.setAttribute("aria-label", `Dispensar notificação de ${fullCompanyName}`);
   dismissButton.textContent = "×";
   dismissButton.addEventListener("click", (event) => {
     event.stopPropagation();
-    dismissCriticalNotification(notification.dismissKey);
+    dismissCriticalNotifications(notification.dismissKeys);
   });
 
-  content.append(clockName, details, company);
+  content.append(title, details);
   item.append(content, dismissButton);
-  item.addEventListener("click", () => openNotificationClock(notification));
+  item.addEventListener("click", () => openNotificationCompany(notification));
   item.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" && event.key !== " ") {
       return;
@@ -375,7 +428,7 @@ function createOperationNotificationItem(notification) {
     }
 
     event.preventDefault();
-    openNotificationClock(notification);
+    openNotificationCompany(notification);
   });
   return item;
 }
@@ -432,7 +485,7 @@ function highlightModalClockCard(clockCodeKey) {
   return true;
 }
 
-function openNotificationClock(notification) {
+function openNotificationCompany(notification) {
   const company = getCompanyFromNotification(notification);
   if (!company) {
     return;
@@ -441,12 +494,11 @@ function openNotificationClock(notification) {
   openModal(company.id, {
     filter: "offline",
     layout: "normal",
-    highlightClockCodeKey: notification.clockCodeKey || normalizeClockCodeKey(notification.clockCode),
   });
 }
 
 function updateCriticalNotifications() {
-  state.criticalNotifications = getCriticalClockNotifications();
+  state.criticalNotifications = getCriticalCompanyNotifications();
   renderOperationNotifications();
 }
 
