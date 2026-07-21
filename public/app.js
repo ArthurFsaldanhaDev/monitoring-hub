@@ -1054,6 +1054,13 @@ function buildClockImagePayload(layout) {
   };
 }
 
+function buildClockImageExportSuccessMessage(pageCount) {
+  const count = Math.max(1, Number(pageCount) || 1);
+  return count === 1
+    ? "Imagem salva em Downloads."
+    : `${count} imagens foram salvas em Downloads.`;
+}
+
 async function exportClockImage(layout) {
   closeModalExportMenu();
 
@@ -1068,15 +1075,18 @@ async function exportClockImage(layout) {
     return;
   }
 
+  let safeErrorMessage = "Nao foi possivel concluir a exportacao das imagens.";
   try {
     setModalExportFeedback("Gerando imagem...");
     const result = await window.electronAPI.exportClockImage(payload);
     if (!result?.ok) {
-      throw new Error(result?.error || "Falha ao gerar imagem.");
+      safeErrorMessage = result?.error || safeErrorMessage;
+      throw new Error("clock-image-export-failed");
     }
-    setModalExportFeedback("Imagem salva em Downloads.", "success");
+    const pageCount = Number(result.pageCount) || (Array.isArray(result.files) ? result.files.length : 1);
+    setModalExportFeedback(buildClockImageExportSuccessMessage(pageCount), "success");
   } catch {
-    setModalExportFeedback("Nao foi possivel gerar a imagem.", "error");
+    setModalExportFeedback(safeErrorMessage, "error");
   }
 }
 
@@ -1128,6 +1138,7 @@ function setupModalExportControls() {
   menu.setAttribute("role", "menu");
   menu.append(
     createModalExportOption("Exportar imagem — Pequeno", "compact"),
+    createModalExportOption("Exportar imagem — Médio", "medium"),
     createModalExportOption("Exportar imagem — Grande", "normal"),
   );
 

@@ -1,9 +1,24 @@
-const { app, BrowserWindow, Menu, ipcMain, shell, dialog, Tray } = require("electron");
+const { app, BrowserWindow, Menu, ipcMain, shell, dialog, Tray, nativeImage } = require("electron");
 const fs = require("fs");
 const http = require("http");
 const net = require("net");
 const path = require("path");
 const { pathToFileURL } = require("url");
+const {
+  CLOCK_IMAGE_MAX_FINAL_HEIGHT,
+  CLOCK_IMAGE_TILE_HEIGHT,
+  ClockImageExportError,
+  paginateByMeasuredHeight,
+  createPageDescriptors,
+  getUniqueExportPaths,
+  validateCapturedImage,
+  buildTilePlan,
+  copyBitmapTile,
+  validateRenderedPageGeometry,
+  runWithGuaranteedCleanup,
+  runPageExportTransaction,
+  createExportSuccessResult,
+} = require("./clock-image-pagination");
 
 const APP_PORT = 8000;
 const APP_URL = `http://127.0.0.1:${APP_PORT}`;
@@ -20,7 +35,6 @@ const EXPECTED_DESKTOP_IPC_ERROR_CODES = new Set(["EPIPE", "ECONNRESET", "ECONNR
 const CLOCK_IMAGE_LAYOUT_WIDTH = 1920;
 const CLOCK_IMAGE_SCALE = 2;
 const CLOCK_IMAGE_WIDTH = CLOCK_IMAGE_LAYOUT_WIDTH * CLOCK_IMAGE_SCALE;
-const CLOCK_IMAGE_MAX_HEIGHT = 30000;
 const UI_FONT_STACK = '"Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
 
 // O single instance lock do Electron usa dados da aplicacao. Em portable,
@@ -735,7 +749,8 @@ function formatExportGeneratedAt(date = new Date()) {
 }
 
 function normalizeClockImagePayload(payload) {
-  const layout = payload?.layout === "compact" ? "compact" : "normal";
+  const supportedLayouts = new Set(["compact", "medium", "normal"]);
+  const layout = supportedLayouts.has(payload?.layout) ? payload.layout : "normal";
   const clocks = Array.isArray(payload?.clocks) ? payload.clocks : [];
 
   return {
@@ -759,21 +774,6 @@ function normalizeClockImagePayload(payload) {
       statusLabel: Boolean(clock?.isCommunicating) ? "OK" : "Falha",
     })),
   };
-}
-
-function getUniqueExportPath(fileName) {
-  const downloadsPath = app.getPath("downloads");
-  const extension = path.extname(fileName);
-  const baseName = path.basename(fileName, extension);
-  let candidate = path.join(downloadsPath, fileName);
-  let index = 2;
-
-  while (fs.existsSync(candidate)) {
-    candidate = path.join(downloadsPath, `${baseName} - ${index}${extension}`);
-    index += 1;
-  }
-
-  return candidate;
 }
 
 function getExportFontFaceCss() {
@@ -824,10 +824,10 @@ function renderExportFilterPills(activeFilterLabel) {
     .join("");
 }
 
-function renderCompactExportClock(clock) {
+function renderCompactExportClock(clock, index) {
   const statusClass = clock.isCommunicating ? "ok" : "error";
   return `
-    <article class="clock-card compact ${statusClass}">
+    <article class="clock-card compact ${statusClass}" data-clock-index="${index}">
       <div class="compact-top">
         <h2>${escapeHtml(clock.name)}</h2>
         <span class="code-badge">#${escapeHtml(clock.code)}</span>
@@ -840,10 +840,27 @@ function renderCompactExportClock(clock) {
   `;
 }
 
-function renderNormalExportClock(clock) {
+function renderMediumExportClock(clock, index) {
   const statusClass = clock.isCommunicating ? "ok" : "error";
   return `
-    <article class="clock-card normal ${statusClass}">
+    <article class="clock-card medium ${statusClass}" data-clock-index="${index}">
+      <h2>${escapeHtml(clock.name)}</h2>
+      <p class="medium-details">
+        <span><strong>Código:</strong> ${escapeHtml(clock.code)}</span>
+        <span><strong>Fabricação:</strong> ${escapeHtml(clock.fabricationNumber)}</span>
+      </p>
+      <div class="medium-status">
+        <span>Status:</span>
+        <strong class="status-pill ${statusClass}">${escapeHtml(clock.statusLabel)}</strong>
+      </div>
+    </article>
+  `;
+}
+
+function renderNormalExportClock(clock, index) {
+  const statusClass = clock.isCommunicating ? "ok" : "error";
+  return `
+    <article class="clock-card normal ${statusClass}" data-clock-index="${index}">
       <header>
         <h2>${escapeHtml(clock.name)}</h2>
       </header>
@@ -860,10 +877,17 @@ function renderNormalExportClock(clock) {
   `;
 }
 
-function buildClockImageHtml(payload) {
-  const isCompact = payload.layout === "compact";
+function buildClockImageHtml(payload, pageLabel = "") {
+  const cardRenderers = {
+    compact: renderCompactExportClock,
+    medium: renderMediumExportClock,
+    normal: renderNormalExportClock,
+  };
+  // O layout ja foi normalizado; o fallback protege chamadas internas isoladas.
+  const layout = cardRenderers[payload.layout] ? payload.layout : "normal";
+  const renderClock = cardRenderers[layout];
   const cards = payload.clocks.length
-    ? payload.clocks.map((clock) => (isCompact ? renderCompactExportClock(clock) : renderNormalExportClock(clock))).join("")
+    ? payload.clocks.map((clock, index) => renderClock(clock, index)).join("")
     : `<p class="empty-state">Nenhum relogio encontrado para o filtro selecionado.</p>`;
 
   return `<!doctype html>
@@ -873,6 +897,12 @@ function buildClockImageHtml(payload) {
   <style>
     ${getExportFontFaceCss()}
     * { box-sizing: border-box; }
+    *, *::before, *::after {
+      animation: none !important;
+      transition: none !important;
+      scroll-behavior: auto !important;
+      content-visibility: visible !important;
+    }
     html, body {
       margin: 0;
       width: ${CLOCK_IMAGE_WIDTH}px;
@@ -935,12 +965,26 @@ function buildClockImageHtml(payload) {
       z-index: 1;
     }
     .export-header {
+      position: relative;
       padding: 26px 30px 20px;
       border-bottom: 1px solid transparent;
       background:
         linear-gradient(90deg, rgba(120, 188, 255, 0.16), rgba(120, 188, 255, 0.48), rgba(120, 188, 255, 0.16)) 0 100% / 100% 1px no-repeat,
         radial-gradient(circle at 88% 0%, rgba(0, 188, 242, 0.28), transparent 44%),
         linear-gradient(90deg, rgba(120, 188, 255, 0.1), rgba(120, 188, 255, 0.025));
+    }
+    .page-label {
+      position: absolute;
+      top: 25px;
+      right: 30px;
+      padding: 6px 12px;
+      border: 1px solid rgba(140, 210, 255, 0.34);
+      border-radius: 999px;
+      background: rgba(4, 31, 70, 0.72);
+      color: #c9eaff;
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
     }
     .software {
       margin: 0 0 8px;
@@ -1036,11 +1080,16 @@ function buildClockImageHtml(payload) {
       grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 14px;
     }
+    .clock-grid.medium {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
     .clock-grid.normal {
       grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 18px;
     }
     .clock-card {
+      position: relative;
       min-width: 0;
       max-width: 100%;
       border-radius: 18px;
@@ -1111,6 +1160,46 @@ function buildClockImageHtml(payload) {
     .clock-card.normal footer {
       padding: 14px 18px 16px;
       border-top: 1px solid rgba(120, 188, 255, 0.14);
+    }
+    .clock-card.medium {
+      min-height: 170px;
+      padding: 18px;
+      display: grid;
+      align-content: space-between;
+      gap: 14px;
+    }
+    .clock-card.medium h2 {
+      font-size: 19px;
+      line-height: 1.2;
+    }
+    .medium-details {
+      margin: 0;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px 18px;
+      color: #dceeff;
+      font-size: 15px;
+      line-height: 1.3;
+    }
+    .medium-details span {
+      min-width: 0;
+      white-space: nowrap;
+    }
+    .medium-details strong {
+      color: #a7d0f5;
+      font-weight: 500;
+    }
+    .medium-status {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: #a7d0f5;
+      font-size: 16px;
+      font-weight: 500;
+    }
+    .medium-status .status-pill {
+      max-width: none;
     }
     .clock-card.compact {
       min-height: 118px;
@@ -1201,6 +1290,7 @@ function buildClockImageHtml(payload) {
   <div class="export-scale-root">
     <main class="page">
       <header class="export-header">
+        ${pageLabel ? `<span class="page-label">${escapeHtml(pageLabel)}</span>` : ""}
         <p class="software">${escapeHtml(payload.softwareName)}</p>
         <h1>${escapeHtml(payload.company.name)}</h1>
         <p class="subtitle-line">CNPJ ${escapeHtml(payload.company.identifier)} | Ativos: ${escapeHtml(String(payload.company.activeClockCount))} | Atualizado em ${escapeHtml(payload.company.updatedAt)}</p>
@@ -1210,7 +1300,7 @@ function buildClockImageHtml(payload) {
           ${renderExportFilterPills(payload.filterLabel)}
         </div>
       </section>
-      <section class="clock-grid ${isCompact ? "compact" : "normal"}">
+      <section class="clock-grid ${layout}">
         ${cards}
       </section>
     </main>
@@ -1219,13 +1309,11 @@ function buildClockImageHtml(payload) {
 </html>`;
 }
 
-async function captureClockImage(payload) {
-  const html = buildClockImageHtml(payload);
+async function exportClockImage(payload) {
+  const normalizedPayload = normalizeClockImagePayload(payload);
   const tempDir = fs.mkdtempSync(path.join(app.getPath("temp"), "monitoring-hub-export-"));
   const tempHtmlPath = path.join(tempDir, "clock-export.html");
-  fs.writeFileSync(tempHtmlPath, html, "utf8");
-
-  const exportWindow = new BrowserWindow({
+  const createExportWindow = () => new BrowserWindow({
     show: false,
     width: CLOCK_IMAGE_WIDTH,
     height: 1000,
@@ -1238,13 +1326,30 @@ async function captureClockImage(payload) {
       sandbox: true,
       webSecurity: true,
       allowRunningInsecureContent: false,
+      backgroundThrottling: false,
     },
   });
+  const measurementWindow = createExportWindow();
+  let renderSequence = 0;
 
-  try {
-    await exportWindow.loadFile(tempHtmlPath);
+  async function renderPage(exportWindow, clocks, pageLabel) {
+    const html = buildClockImageHtml({ ...normalizedPayload, clocks }, pageLabel);
+    fs.writeFileSync(tempHtmlPath, html, "utf8");
+    renderSequence += 1;
+    await exportWindow.loadFile(tempHtmlPath, { query: { render: String(renderSequence) } });
     await exportWindow.webContents.executeJavaScript(`
-      document.fonts ? document.fonts.ready.then(() => true) : true
+      (async () => {
+        if (document.fonts) await document.fonts.ready;
+        await Promise.all(Array.from(document.images).map((image) => (
+          image.complete ? true : new Promise((resolve) => {
+            image.addEventListener("load", resolve, { once: true });
+            image.addEventListener("error", resolve, { once: true });
+          })
+        )));
+        window.scrollTo(0, 0);
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return true;
+      })()
     `);
     const fontStatus = await exportWindow.webContents.executeJavaScript(`
       document.fonts
@@ -1259,83 +1364,180 @@ async function captureClockImage(payload) {
           })
         : { inter: false, segoeUi: false, faces: [] }
     `);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => setTimeout(resolve, 120));
 
-    const dimensions = await exportWindow.webContents.executeJavaScript(`
+    const geometry = await exportWindow.webContents.executeJavaScript(`
       (() => {
+        const toRect = (element) => {
+          const rect = element.getBoundingClientRect();
+          return {
+            left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom,
+            width: rect.width, height: rect.height
+          };
+        };
         const surface = document.querySelector(".export-scale-root");
-        const rect = surface.getBoundingClientRect();
+        const page = document.querySelector(".page");
+        const header = document.querySelector(".export-header");
+        const grid = document.querySelector(".clock-grid");
         return {
-          width: Math.ceil(rect.width),
-          height: Math.ceil(rect.height),
-          logicalWidth: Math.ceil(surface.scrollWidth),
-          logicalHeight: Math.ceil(surface.scrollHeight)
+          surface: toRect(surface),
+          page: toRect(page),
+          header: toRect(header),
+          grid: toRect(grid),
+          cards: Array.from(document.querySelectorAll(".clock-card")).map((card) => ({
+            index: Number(card.dataset.clockIndex),
+            ...toRect(card)
+          })),
+          scrollX: window.scrollX,
+          scrollY: window.scrollY
         };
       })()
     `);
+    validateRenderedPageGeometry(geometry, clocks.length);
+    const measuredHeight = Math.ceil(Number(geometry.surface.height));
+    const contentHeight = Math.max(
+      600 * CLOCK_IMAGE_SCALE,
+      Number.isFinite(measuredHeight) ? measuredHeight : 1000 * CLOCK_IMAGE_SCALE,
+    );
+    return { contentHeight, fontStatus, geometry };
+  }
 
-    const contentHeight = Math.max(600 * CLOCK_IMAGE_SCALE, Number(dimensions.height) || 1000 * CLOCK_IMAGE_SCALE);
-    if (contentHeight > CLOCK_IMAGE_MAX_HEIGHT) {
-      throw new Error(`Imagem muito alta para exportacao em PNG unico 2x: ${contentHeight}px.`);
+  async function captureRenderedPage(exportWindow, contentHeight) {
+    const viewportHeight = Math.min(CLOCK_IMAGE_TILE_HEIGHT, contentHeight);
+    const finalBitmap = Buffer.alloc(CLOCK_IMAGE_WIDTH * contentHeight * 4);
+    const tilePlan = buildTilePlan(contentHeight, CLOCK_IMAGE_TILE_HEIGHT);
+    exportWindow.setContentSize(CLOCK_IMAGE_WIDTH, viewportHeight);
+
+    try {
+      for (const tile of tilePlan) {
+        await exportWindow.webContents.executeJavaScript(`
+          (async () => {
+            const surface = document.querySelector(".export-scale-root");
+            surface.style.transform = "matrix(2, 0, 0, 2, 0, -${tile.targetY})";
+            await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            return true;
+          })()
+        `);
+        await new Promise((resolve) => setTimeout(resolve, 40));
+
+        const tileImage = await exportWindow.webContents.capturePage({
+          x: 0,
+          y: 0,
+          width: CLOCK_IMAGE_WIDTH,
+          height: viewportHeight,
+        });
+        const tileSize = tileImage.getSize();
+        if (tileImage.isEmpty() || tileSize.width !== CLOCK_IMAGE_WIDTH || tileSize.height !== viewportHeight) {
+          throw new ClockImageExportError(
+            "CLOCK_IMAGE_INVALID_TILE",
+            `A captura do tile em ${tile.targetY}px retornou dimensoes invalidas.`,
+          );
+        }
+        const tileBitmap = tileImage.toBitmap();
+        if (!Buffer.isBuffer(tileBitmap) || tileBitmap.length < CLOCK_IMAGE_WIDTH * viewportHeight * 4) {
+          throw new ClockImageExportError(
+            "CLOCK_IMAGE_EMPTY_TILE",
+            `A captura do tile em ${tile.targetY}px retornou bitmap vazio.`,
+          );
+        }
+        copyBitmapTile({
+          source: tileBitmap,
+          target: finalBitmap,
+          width: CLOCK_IMAGE_WIDTH,
+          targetY: tile.targetY,
+          rows: tile.height,
+        });
+      }
+    } finally {
+      await exportWindow.webContents.executeJavaScript(`
+        const surface = document.querySelector(".export-scale-root");
+        if (surface) surface.style.transform = "scale(${CLOCK_IMAGE_SCALE})";
+        window.scrollTo(0, 0);
+      `).catch(() => {});
     }
 
-    await exportWindow.webContents.executeJavaScript(`
-      document.documentElement.style.height = "${contentHeight}px";
-      document.body.style.height = "${contentHeight}px";
-    `);
-    exportWindow.setContentSize(CLOCK_IMAGE_WIDTH, contentHeight);
-    await new Promise((resolve) => setTimeout(resolve, 120));
-
-    const image = await exportWindow.webContents.capturePage({
-      x: 0,
-      y: 0,
+    const composedImage = nativeImage.createFromBitmap(finalBitmap, {
       width: CLOCK_IMAGE_WIDTH,
       height: contentHeight,
+      scaleFactor: 1,
+    });
+    return { ...validateCapturedImage(composedImage), tileCount: tilePlan.length };
+  }
+
+  async function capturePage(pageDescriptor) {
+    const pageWindow = createExportWindow();
+    return runWithGuaranteedCleanup(async () => {
+      const rendered = await renderPage(pageWindow, pageDescriptor.clocks, pageDescriptor.pageLabel);
+      if (rendered.contentHeight > CLOCK_IMAGE_MAX_FINAL_HEIGHT) {
+        throw new ClockImageExportError(
+          "CLOCK_IMAGE_PAGE_TOO_TALL",
+          `A parte ${pageDescriptor.page} excedeu a altura segura de ${CLOCK_IMAGE_MAX_FINAL_HEIGHT}px.`,
+        );
+      }
+
+      const image = await captureRenderedPage(pageWindow, rendered.contentHeight);
+      return { ...image, fontStatus: rendered.fontStatus };
+    }, async () => {
+      if (!pageWindow.isDestroyed()) pageWindow.destroy();
+    });
+  }
+
+  return runWithGuaranteedCleanup(async () => {
+    const clockPages = await paginateByMeasuredHeight(
+      normalizedPayload.clocks,
+      async (clocks) => (await renderPage(measurementWindow, clocks, "Parte 99 de 99")).contentHeight,
+      CLOCK_IMAGE_MAX_FINAL_HEIGHT,
+    );
+    const pages = createPageDescriptors(clockPages);
+    const timestamp = formatFileTimestamp();
+    const companyName = sanitizeFileNamePart(normalizedPayload.company.name);
+    const fileName = `Clock Monitoring Hub - ${companyName} - ${timestamp}.png`;
+    const filePaths = getUniqueExportPaths(
+      app.getPath("downloads"),
+      fileName,
+      pages.length,
+      fs.existsSync,
+    );
+    const results = await runPageExportTransaction({
+      pages,
+      filePaths,
+      capturePage,
+      writeFile: (filePath, buffer) => fs.promises.writeFile(filePath, buffer, { flag: "wx" }),
+      removeFile: (filePath) => fs.promises.rm(filePath, { force: true }),
+    });
+
+    results.forEach((image, index) => {
+      startupLog("clock_image_exported", {
+        file_name: path.basename(image.filePath),
+        width: image.width,
+        height: image.height,
+        clocks: image.clockCount,
+        page: index + 1,
+        page_count: results.length,
+        layout: normalizedPayload.layout,
+      });
     });
 
     return {
-      buffer: image.toPNG(),
-      width: CLOCK_IMAGE_WIDTH,
-      height: contentHeight,
-      fontStatus,
+      ...createExportSuccessResult(results),
+      pages: results.map((image, index) => ({
+        filePath: image.filePath,
+        width: image.width,
+        height: image.height,
+        bytes: image.bytes,
+        clockCount: image.clockCount,
+        page: index + 1,
+      })),
+      fonts: results[0]?.fontStatus,
     };
-  } finally {
-    if (!exportWindow.isDestroyed()) {
-      exportWindow.close();
-    }
+  }, async () => {
+    if (!measurementWindow.isDestroyed()) measurementWindow.destroy();
     try {
       fs.rmSync(tempDir, { recursive: true, force: true });
     } catch {
       // Arquivo temporario de exportacao nao deve impedir o fluxo principal.
     }
-  }
-}
-
-async function exportClockImage(payload) {
-  const normalizedPayload = normalizeClockImagePayload(payload);
-  const timestamp = formatFileTimestamp();
-  const companyName = sanitizeFileNamePart(normalizedPayload.company.name);
-  const fileName = `Clock Monitoring Hub - ${companyName} - ${timestamp}.png`;
-  const filePath = getUniqueExportPath(fileName);
-  const image = await captureClockImage(normalizedPayload);
-
-  fs.writeFileSync(filePath, image.buffer);
-  startupLog("clock_image_exported", {
-    file_name: path.basename(filePath),
-    width: image.width,
-    height: image.height,
-    clocks: normalizedPayload.clocks.length,
-    layout: normalizedPayload.layout,
   });
-
-  return {
-    ok: true,
-    fileName: path.basename(filePath),
-    filePath,
-    width: image.width,
-    height: image.height,
-    fonts: image.fontStatus,
-  };
 }
 
 ipcMain.on("window:minimize", () => {
@@ -1397,7 +1599,7 @@ ipcMain.handle("clock-image:export", async (_event, payload) => {
     console.error("Falha ao exportar imagem de relogios:", sanitizeErrorForLog(error));
     return {
       ok: false,
-      error: "Nao foi possivel gerar a imagem.",
+      error: "Nao foi possivel concluir a exportacao das imagens.",
     };
   }
 });
