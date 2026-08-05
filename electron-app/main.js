@@ -35,6 +35,8 @@ const EXPECTED_DESKTOP_IPC_ERROR_CODES = new Set(["EPIPE", "ECONNRESET", "ECONNR
 const CLOCK_IMAGE_LAYOUT_WIDTH = 1920;
 const CLOCK_IMAGE_SCALE = 2;
 const CLOCK_IMAGE_WIDTH = CLOCK_IMAGE_LAYOUT_WIDTH * CLOCK_IMAGE_SCALE;
+// O layout medio usa o teto que ja apresentou captura visualmente integra nos testes.
+const CLOCK_IMAGE_MEDIUM_MAX_FINAL_HEIGHT = 3666;
 const UI_FONT_STACK = '"Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
 
 // O single instance lock do Electron usa dados da aplicacao. Em portable,
@@ -844,7 +846,7 @@ function renderMediumExportClock(clock, index) {
   const statusClass = clock.isCommunicating ? "ok" : "error";
   return `
     <article class="clock-card medium ${statusClass}" data-clock-index="${index}">
-      <h2>${escapeHtml(clock.name)}</h2>
+      <h2 title="${escapeHtml(clock.name)}">${escapeHtml(clock.name)}</h2>
       <p class="medium-details">
         <span><strong>Código:</strong> ${escapeHtml(clock.code)}</span>
         <span><strong>Fabricação:</strong> ${escapeHtml(clock.fabricationNumber)}</span>
@@ -1081,8 +1083,10 @@ function buildClockImageHtml(payload, pageLabel = "") {
       gap: 14px;
     }
     .clock-grid.medium {
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 14px;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      column-gap: 8px;
+      row-gap: 6px;
+      padding: 18px 18px 22px;
     }
     .clock-grid.normal {
       grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1162,25 +1166,31 @@ function buildClockImageHtml(payload, pageLabel = "") {
       border-top: 1px solid rgba(120, 188, 255, 0.14);
     }
     .clock-card.medium {
-      min-height: 170px;
-      padding: 18px;
+      min-height: 129px;
+      padding: 10px 12px;
       display: grid;
       align-content: space-between;
-      gap: 14px;
+      gap: 6px;
     }
     .clock-card.medium h2 {
-      font-size: 19px;
+      min-width: 0;
+      font-size: 17px;
       line-height: 1.2;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      overflow: hidden;
+      overflow-wrap: anywhere;
     }
     .medium-details {
       margin: 0;
       display: flex;
       align-items: center;
-      flex-wrap: wrap;
-      gap: 8px 18px;
+      flex-wrap: nowrap;
+      gap: 4px;
       color: #dceeff;
-      font-size: 15px;
-      line-height: 1.3;
+      font-size: 13px;
+      line-height: 1.25;
     }
     .medium-details span {
       min-width: 0;
@@ -1193,13 +1203,16 @@ function buildClockImageHtml(payload, pageLabel = "") {
     .medium-status {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       color: #a7d0f5;
-      font-size: 16px;
+      font-size: 15px;
       font-weight: 500;
     }
     .medium-status .status-pill {
       max-width: none;
+      min-height: 28px;
+      padding: 0 10px;
+      font-size: 14px;
     }
     .clock-card.compact {
       min-height: 118px;
@@ -1311,6 +1324,9 @@ function buildClockImageHtml(payload, pageLabel = "") {
 
 async function exportClockImage(payload) {
   const normalizedPayload = normalizeClockImagePayload(payload);
+  const exportMaxFinalHeight = normalizedPayload.layout === "medium"
+    ? CLOCK_IMAGE_MEDIUM_MAX_FINAL_HEIGHT
+    : CLOCK_IMAGE_MAX_FINAL_HEIGHT;
   const tempDir = fs.mkdtempSync(path.join(app.getPath("temp"), "monitoring-hub-export-"));
   const tempHtmlPath = path.join(tempDir, "clock-export.html");
   const createExportWindow = () => new BrowserWindow({
@@ -1468,10 +1484,10 @@ async function exportClockImage(payload) {
     const pageWindow = createExportWindow();
     return runWithGuaranteedCleanup(async () => {
       const rendered = await renderPage(pageWindow, pageDescriptor.clocks, pageDescriptor.pageLabel);
-      if (rendered.contentHeight > CLOCK_IMAGE_MAX_FINAL_HEIGHT) {
+      if (rendered.contentHeight > exportMaxFinalHeight) {
         throw new ClockImageExportError(
           "CLOCK_IMAGE_PAGE_TOO_TALL",
-          `A parte ${pageDescriptor.page} excedeu a altura segura de ${CLOCK_IMAGE_MAX_FINAL_HEIGHT}px.`,
+          `A parte ${pageDescriptor.page} excedeu a altura segura de ${exportMaxFinalHeight}px.`,
         );
       }
 
@@ -1486,7 +1502,7 @@ async function exportClockImage(payload) {
     const clockPages = await paginateByMeasuredHeight(
       normalizedPayload.clocks,
       async (clocks) => (await renderPage(measurementWindow, clocks, "Parte 99 de 99")).contentHeight,
-      CLOCK_IMAGE_MAX_FINAL_HEIGHT,
+      exportMaxFinalHeight,
     );
     const pages = createPageDescriptors(clockPages);
     const timestamp = formatFileTimestamp();

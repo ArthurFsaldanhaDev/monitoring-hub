@@ -27,7 +27,7 @@ function createClocks(count) {
 function createLayoutMeasure(layout) {
   const metrics = {
     compact: { columns: 4, fixedHeight: 722, rowHeight: 264 },
-    medium: { columns: 4, fixedHeight: 722, rowHeight: 368 },
+    medium: { columns: 7, fixedHeight: 690, rowHeight: 270 },
     normal: { columns: 3, fixedHeight: 714, rowHeight: 616 },
   };
   const { columns, fixedHeight, rowHeight } = metrics[layout] || metrics.normal;
@@ -38,7 +38,7 @@ async function paginateCount(count, layout) {
   return paginateByMeasuredHeight(
     createClocks(count),
     createLayoutMeasure(layout),
-    CLOCK_IMAGE_MAX_FINAL_HEIGHT,
+    layout === "medium" ? 3666 : CLOCK_IMAGE_MAX_FINAL_HEIGHT,
   );
 }
 
@@ -83,12 +83,17 @@ test("layout medio pagina 153 relogios com mais densidade que o normal", async (
   const compactPages = await paginateCount(153, "compact");
   const normalPages = await paginateCount(153, "normal");
 
-  assert.equal(mediumPages.length, 5);
+  assert.equal(mediumPages.length, 2);
+  assert.deepEqual(mediumPages.map((page) => page.length), [77, 76]);
   assert.ok(mediumPages.length < normalPages.length);
-  assert.ok(mediumPages.length > compactPages.length);
+  assert.ok(mediumPages.length < compactPages.length);
   assert.ok(mediumPages.every((page) => page.length > 0));
+  assert.deepEqual(
+    mediumPages.flat().map((clock) => clock.id),
+    createClocks(153).map((clock) => clock.id),
+  );
   for (const page of mediumPages) {
-    assert.ok(await createLayoutMeasure("medium")(page) <= CLOCK_IMAGE_MAX_FINAL_HEIGHT);
+    assert.ok(await createLayoutMeasure("medium")(page) <= 3666);
   }
 });
 
@@ -116,8 +121,19 @@ test("card medio contem somente titulo, codigo, fabricacao e status", () => {
   assert.match(html, /Código:<\/strong> 12345/);
   assert.match(html, /Fabricação:<\/strong> 987654/);
   assert.match(html, /Status:<\/span>[\s\S]*Falha/);
+  assert.match(html, /title="Relógio 001"/);
   assert.match(html, /data-clock-index="7"/);
   assert.doesNotMatch(html, /10\.0\.0\.1|21\/07\/2026/);
+});
+
+test("layout medio usa sete colunas, titulo em duas linhas e teto de 3666 px", () => {
+  const mainSource = fs.readFileSync(path.join(__dirname, "../../electron-app/main.js"), "utf8");
+
+  assert.match(mainSource, /CLOCK_IMAGE_MEDIUM_MAX_FINAL_HEIGHT = 3666/);
+  assert.match(mainSource, /grid-template-columns: repeat\(7, minmax\(0, 1fr\)\)/);
+  assert.match(mainSource, /-webkit-line-clamp: 2/);
+  assert.match(mainSource, /normalizedPayload\.layout === "medium"/);
+  assert.match(mainSource, /\.medium-details \{[\s\S]*flex-wrap: nowrap;[\s\S]*font-size: 13px;/);
 });
 
 test("paginacao preserva ordem sem duplicar ou omitir cards", async () => {
