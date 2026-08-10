@@ -172,16 +172,25 @@ test("reset do ciclo de vida cancela timer, limpa termo e recolhe", () => {
   assert.equal(timers.size, 0);
 });
 
-test("renderer oferece lupa acessivel, anima campo e preserva Escape antes de fechar", () => {
+test("renderer agrupa busca antes de layout e exportacao, anima para a esquerda e preserva Escape", () => {
+  assert.match(appSource, /modal-actions/);
+  assert.match(appSource, /actions\.appendChild\(control\)/);
+  assert.match(appSource, /actions\.appendChild\(button\)/);
+  assert.match(appSource, /actions\.appendChild\(wrapper\)/);
   assert.match(appSource, /modal-clock-search-toggle/);
-  assert.match(appSource, /aria-label", "Pesquisar relógios"/);
-  assert.match(appSource, /title = "Pesquisar relógios"/);
-  assert.match(appSource, /placeholder = "Pesquisar relógio\.\.\.";/);
+  assert.match(appSource, /aria-label", "Buscar relógios"/);
+  assert.match(appSource, /title = "Buscar relógios"/);
+  assert.match(appSource, /placeholder = "Buscar relógio\.\.\.";/);
   assert.match(appSource, /aria-label", "Limpar pesquisa de relógios"/);
   assert.match(appSource, /Nenhum relogio encontrado para esta pesquisa\./);
   assert.match(appSource, /resetModalSearch\(\);/);
   assert.match(appSource, /clearModalSearch\(\{ focus: document\.activeElement === elements\.modalSearch \}\)/);
   assert.match(appSource, /getModalRows\(\{ includeSearch: false \}\)/);
   assert.match(appSource, /setTimeout\([\s\S]*5000/);
-  assert.match(fs.readFileSync(path.join(__dirname, "../../public/styles.css"), "utf8"), /200ms ease/);
+  const stylesSource = fs.readFileSync(path.join(__dirname, "../../public/styles.css"), "utf8");
+  assert.match(stylesSource, /\.modal-actions[\s\S]*margin-left: auto/);
+  assert.match(stylesSource, /\.modal-clock-search-control[\s\S]*flex-direction: row-reverse/);
+  assert.match(stylesSource, /\.modal-clock-search-control\.is-expanded[\s\S]*flex: 0 0 300px/);
+  assert.match(stylesSource, /transform-origin: right center/);
+  assert.match(stylesSource, /220ms cubic-bezier\(0\.22, 1, 0\.36, 1\)/);
 });

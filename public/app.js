@@ -97,6 +97,7 @@ const elements = {
   showOnlineBtn: document.getElementById("showOnlineBtn"),
   showOfflineBtn: document.getElementById("showOfflineBtn"),
   modalFilters: document.querySelector(".modal-filters"),
+  modalActions: null,
   modalSearchControl: null,
   modalSearchToggle: null,
   modalSearch: null,
@@ -965,8 +966,24 @@ async function toggleModalLayout() {
   }
 }
 
+function getModalActions() {
+  if (!elements.modalFilters) {
+    return null;
+  }
+
+  if (!elements.modalActions) {
+    const actions = document.createElement("div");
+    actions.className = "modal-actions";
+    elements.modalActions = actions;
+    elements.modalFilters.appendChild(actions);
+  }
+
+  return elements.modalActions;
+}
+
 function setupModalLayoutToggle() {
-  if (!elements.modalFilters || elements.modalLayoutToggle) {
+  const actions = getModalActions();
+  if (!actions || elements.modalLayoutToggle) {
     return;
   }
 
@@ -977,7 +994,7 @@ function setupModalLayoutToggle() {
   button.addEventListener("click", toggleModalLayout);
 
   elements.modalLayoutToggle = button;
-  elements.modalFilters.appendChild(button);
+  actions.appendChild(button);
   updateModalLayoutToggle();
 }
 
@@ -1023,11 +1040,11 @@ function updateModalSearchControls() {
   elements.modalSearchClear.tabIndex = state.modalSearchExpanded && state.modalSearchTerm ? 0 : -1;
   elements.modalSearchToggle?.setAttribute(
     "aria-label",
-    state.modalSearchExpanded ? "Recolher pesquisa de relógios" : "Pesquisar relógios",
+    state.modalSearchExpanded ? "Recolher busca de relógios" : "Buscar relógios",
   );
   elements.modalSearchToggle?.setAttribute(
     "title",
-    state.modalSearchExpanded ? "Recolher pesquisa de relógios" : "Pesquisar relógios",
+    state.modalSearchExpanded ? "Recolher busca de relógios" : "Buscar relógios",
   );
 }
 
@@ -1114,7 +1131,8 @@ function isInterfaceZoomResetShortcut(event) {
 }
 
 function setupModalSearchControl() {
-  if (!elements.modalFilters || elements.modalSearch) {
+  const actions = getModalActions();
+  if (!actions || elements.modalSearch) {
     return;
   }
 
@@ -1125,8 +1143,8 @@ function setupModalSearchControl() {
   const toggle = document.createElement("button");
   toggle.type = "button";
   toggle.className = "btn btn-ghost modal-clock-search-toggle";
-  toggle.title = "Pesquisar relógios";
-  toggle.setAttribute("aria-label", "Pesquisar relógios");
+  toggle.title = "Buscar relógios";
+  toggle.setAttribute("aria-label", "Buscar relógios");
   toggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="10.8" cy="10.8" r="5.7"></circle><path d="m15.1 15.1 4 4"></path></svg>';
   toggle.addEventListener("click", () => {
     if (state.modalSearchExpanded && !state.modalSearchTerm) {
@@ -1142,9 +1160,9 @@ function setupModalSearchControl() {
   const input = document.createElement("input");
   input.id = "modalClockSearch";
   input.type = "search";
-  input.placeholder = "Pesquisar relógio...";
+  input.placeholder = "Buscar relógio...";
   input.autocomplete = "off";
-  input.setAttribute("aria-label", "Pesquisar relógio por nome, código ou fabricação");
+  input.setAttribute("aria-label", "Buscar relógio por nome, código ou fabricação");
   input.addEventListener("input", () => setModalSearchTerm(input.value));
   input.addEventListener("keydown", noteModalSearchInteraction);
 
@@ -1162,7 +1180,7 @@ function setupModalSearchControl() {
   elements.modalSearchToggle = toggle;
   elements.modalSearch = input;
   elements.modalSearchClear = clearButton;
-  elements.modalFilters.appendChild(control);
+  actions.appendChild(control);
   updateModalSearchControls();
 }
 
@@ -1300,7 +1318,8 @@ function createDownloadIcon() {
 }
 
 function setupModalExportControls() {
-  if (!elements.modalFilters || elements.modalExportButton) {
+  const actions = getModalActions();
+  if (!actions || elements.modalExportButton) {
     return;
   }
 
@@ -1335,7 +1354,8 @@ function setupModalExportControls() {
   elements.modalExportButton = button;
   elements.modalExportMenu = menu;
   elements.modalExportFeedback = feedback;
-  elements.modalFilters.append(wrapper, feedback);
+  actions.appendChild(wrapper);
+  elements.modalFilters.appendChild(feedback);
 }
 
 function createCompanyCard(company) {
