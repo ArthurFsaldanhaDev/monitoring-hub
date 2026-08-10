@@ -16,6 +16,7 @@ function getFunctionSource(name, nextName) {
 const fabricationSource = getFunctionSource("getClockFabricationNumber", "createClockDetailCard");
 const normalizeSource = getFunctionSource("normalizeModalSearchText", "clockMatchesModalSearch");
 const matchesSource = getFunctionSource("clockMatchesModalSearch", "updateModalSearchControls");
+const searchControlSource = getFunctionSource("updateModalSearchControls", "getInterfaceZoomDirectionFromWheel");
 const rowsSource = getFunctionSource("getModalRows", "createClockField");
 const payloadSource = getFunctionSource("buildClockImagePayload", "buildClockImageExportSuccessMessage");
 
@@ -90,10 +91,97 @@ test("pesquisa nao contamina payload de exportacao, que preserva apenas o filtro
   assert.equal(context.payload.filter.value, "offline");
 });
 
-test("renderer limpa a pesquisa no ciclo de vida, oferece limpar e trata Escape antes de fechar", () => {
-  assert.match(appSource, /state\.modalSearchTerm = "";/);
+function createSearchControlContext() {
+  let nextTimerId = 1;
+  const timers = new Map();
+  const toggles = [];
+  const state = {
+    modalSearchTerm: "",
+    modalSearchExpanded: false,
+    modalSearchCollapseTimer: null,
+  };
+  const elements = {
+    modalSearchControl: { classList: { toggle: (...args) => toggles.push(args) } },
+    modalSearchToggle: { setAttribute: () => {} },
+    modalSearch: { value: "", tabIndex: -1, focusCount: 0, focus() { this.focusCount += 1; } },
+    modalSearchClear: { classList: { toggle: () => {} }, tabIndex: -1 },
+  };
+  const context = {
+    state,
+    elements,
+    String,
+    renderModalCards: () => {},
+    window: {
+      setTimeout(callback, delay) {
+        const id = nextTimerId;
+        nextTimerId += 1;
+        timers.set(id, { callback, delay });
+        return id;
+      },
+      clearTimeout(id) {
+        timers.delete(id);
+      },
+      requestAnimationFrame(callback) {
+        callback();
+      },
+    },
+  };
+  vm.runInNewContext(searchControlSource, context);
+  return { context, timers, toggles };
+}
+
+test("busca inicia recolhida, expande com foco e mantem no maximo um timer", () => {
+  const { context, timers } = createSearchControlContext();
+  assert.equal(context.state.modalSearchExpanded, false);
+
+  context.setModalSearchExpanded(true, { focus: true });
+  assert.equal(context.state.modalSearchExpanded, true);
+  assert.equal(context.elements.modalSearch.focusCount, 1);
+  assert.equal(timers.size, 1);
+  assert.equal([...timers.values()][0].delay, 5000);
+
+  context.noteModalSearchInteraction();
+  assert.equal(timers.size, 1);
+});
+
+test("texto impede recolhimento, limpar reativa o timer e o timer recolhe", () => {
+  const { context, timers } = createSearchControlContext();
+  context.setModalSearchExpanded(true);
+  context.setModalSearchTerm("portaria");
+  assert.equal(timers.size, 0);
+
+  context.clearModalSearch({ focus: true });
+  assert.equal(context.state.modalSearchTerm, "");
+  assert.equal(context.elements.modalSearch.focusCount, 1);
+  assert.equal(timers.size, 1);
+
+  [...timers.values()][0].callback();
+  assert.equal(context.state.modalSearchExpanded, false);
+  assert.equal(context.state.modalSearchCollapseTimer, null);
+});
+
+test("reset do ciclo de vida cancela timer, limpa termo e recolhe", () => {
+  const { context, timers } = createSearchControlContext();
+  context.setModalSearchExpanded(true);
+  context.setModalSearchTerm("recepcao");
+  context.resetModalSearch();
+
+  assert.equal(context.state.modalSearchTerm, "");
+  assert.equal(context.state.modalSearchExpanded, false);
+  assert.equal(context.state.modalSearchCollapseTimer, null);
+  assert.equal(timers.size, 0);
+});
+
+test("renderer oferece lupa acessivel, anima campo e preserva Escape antes de fechar", () => {
+  assert.match(appSource, /modal-clock-search-toggle/);
+  assert.match(appSource, /aria-label", "Pesquisar relógios"/);
+  assert.match(appSource, /title = "Pesquisar relógios"/);
   assert.match(appSource, /placeholder = "Pesquisar relógio\.\.\.";/);
   assert.match(appSource, /aria-label", "Limpar pesquisa de relógios"/);
   assert.match(appSource, /Nenhum relogio encontrado para esta pesquisa\./);
+  assert.match(appSource, /resetModalSearch\(\);/);
   assert.match(appSource, /clearModalSearch\(\{ focus: document\.activeElement === elements\.modalSearch \}\)/);
+  assert.match(appSource, /getModalRows\(\{ includeSearch: false \}\)/);
+  assert.match(appSource, /setTimeout\([\s\S]*5000/);
+  assert.match(fs.readFileSync(path.join(__dirname, "../../public/styles.css"), "utf8"), /200ms ease/);
 });

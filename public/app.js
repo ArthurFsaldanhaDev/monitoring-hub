@@ -4,6 +4,8 @@
   selectedCompanyId: null,
   modalFilter: "all",
   modalSearchTerm: "",
+  modalSearchExpanded: false,
+  modalSearchCollapseTimer: null,
   modalLayout: "normal",
   selectedSystem: "DIMEP",
   companySearchTerm: "",
@@ -95,6 +97,8 @@ const elements = {
   showOnlineBtn: document.getElementById("showOnlineBtn"),
   showOfflineBtn: document.getElementById("showOfflineBtn"),
   modalFilters: document.querySelector(".modal-filters"),
+  modalSearchControl: null,
+  modalSearchToggle: null,
   modalSearch: null,
   modalSearchClear: null,
   modalLayoutToggle: null,
@@ -1008,28 +1012,91 @@ function clockMatchesModalSearch(clock, searchTerm = state.modalSearchTerm) {
 }
 
 function updateModalSearchControls() {
-  if (!elements.modalSearch || !elements.modalSearchClear) {
+  if (!elements.modalSearchControl || !elements.modalSearch || !elements.modalSearchClear) {
     return;
   }
 
+  elements.modalSearchControl.classList.toggle("is-expanded", state.modalSearchExpanded);
   elements.modalSearch.value = state.modalSearchTerm;
+  elements.modalSearch.tabIndex = state.modalSearchExpanded ? 0 : -1;
   elements.modalSearchClear.classList.toggle("hidden", !state.modalSearchTerm);
+  elements.modalSearchClear.tabIndex = state.modalSearchExpanded && state.modalSearchTerm ? 0 : -1;
+  elements.modalSearchToggle?.setAttribute(
+    "aria-label",
+    state.modalSearchExpanded ? "Recolher pesquisa de relógios" : "Pesquisar relógios",
+  );
+  elements.modalSearchToggle?.setAttribute(
+    "title",
+    state.modalSearchExpanded ? "Recolher pesquisa de relógios" : "Pesquisar relógios",
+  );
+}
+
+function clearModalSearchCollapseTimer() {
+  if (state.modalSearchCollapseTimer === null) {
+    return;
+  }
+
+  window.clearTimeout(state.modalSearchCollapseTimer);
+  state.modalSearchCollapseTimer = null;
+}
+
+function scheduleModalSearchCollapse() {
+  clearModalSearchCollapseTimer();
+  if (!state.modalSearchExpanded || state.modalSearchTerm) {
+    return;
+  }
+
+  state.modalSearchCollapseTimer = window.setTimeout(() => {
+    state.modalSearchCollapseTimer = null;
+    if (!state.modalSearchTerm) {
+      setModalSearchExpanded(false);
+    }
+  }, 5000);
+}
+
+function noteModalSearchInteraction() {
+  if (state.modalSearchTerm) {
+    clearModalSearchCollapseTimer();
+    return;
+  }
+
+  scheduleModalSearchCollapse();
+}
+
+function setModalSearchExpanded(expanded, { focus = false } = {}) {
+  state.modalSearchExpanded = Boolean(expanded);
+  updateModalSearchControls();
+
+  if (state.modalSearchExpanded) {
+    scheduleModalSearchCollapse();
+    if (focus) {
+      window.requestAnimationFrame(() => elements.modalSearch?.focus());
+    }
+    return;
+  }
+
+  clearModalSearchCollapseTimer();
+}
+
+function resetModalSearch() {
+  state.modalSearchTerm = "";
+  clearModalSearchCollapseTimer();
+  state.modalSearchExpanded = false;
+  updateModalSearchControls();
 }
 
 function setModalSearchTerm(value) {
   state.modalSearchTerm = String(value ?? "").trim();
   updateModalSearchControls();
   renderModalCards();
+  noteModalSearchInteraction();
 }
 
 function clearModalSearch({ focus = false } = {}) {
-  if (!state.modalSearchTerm && !elements.modalSearch?.value) {
-    return;
-  }
-
   state.modalSearchTerm = "";
   updateModalSearchControls();
   renderModalCards();
+  scheduleModalSearchCollapse();
   if (focus) {
     elements.modalSearch?.focus();
   }
@@ -1051,9 +1118,26 @@ function setupModalSearchControl() {
     return;
   }
 
-  const wrapper = document.createElement("label");
+  const control = document.createElement("div");
+  control.className = "modal-clock-search-control";
+  control.addEventListener("pointerdown", noteModalSearchInteraction);
+
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "btn btn-ghost modal-clock-search-toggle";
+  toggle.title = "Pesquisar relógios";
+  toggle.setAttribute("aria-label", "Pesquisar relógios");
+  toggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="10.8" cy="10.8" r="5.7"></circle><path d="m15.1 15.1 4 4"></path></svg>';
+  toggle.addEventListener("click", () => {
+    if (state.modalSearchExpanded && !state.modalSearchTerm) {
+      setModalSearchExpanded(false);
+      return;
+    }
+    setModalSearchExpanded(true, { focus: true });
+  });
+
+  const wrapper = document.createElement("div");
   wrapper.className = "modal-clock-search";
-  wrapper.setAttribute("aria-label", "Pesquisar relogio");
 
   const input = document.createElement("input");
   input.id = "modalClockSearch";
@@ -1062,6 +1146,7 @@ function setupModalSearchControl() {
   input.autocomplete = "off";
   input.setAttribute("aria-label", "Pesquisar relógio por nome, código ou fabricação");
   input.addEventListener("input", () => setModalSearchTerm(input.value));
+  input.addEventListener("keydown", noteModalSearchInteraction);
 
   const clearButton = document.createElement("button");
   clearButton.type = "button";
@@ -1072,9 +1157,13 @@ function setupModalSearchControl() {
   clearButton.addEventListener("click", () => clearModalSearch({ focus: true }));
 
   wrapper.append(input, clearButton);
+  control.append(toggle, wrapper);
+  elements.modalSearchControl = control;
+  elements.modalSearchToggle = toggle;
   elements.modalSearch = input;
   elements.modalSearchClear = clearButton;
-  elements.modalFilters.appendChild(wrapper);
+  elements.modalFilters.appendChild(control);
+  updateModalSearchControls();
 }
 
 function hasClockImageExportBridge() {
@@ -1587,7 +1676,7 @@ function finishModalClose() {
   elements.companyModal.classList.add("hidden");
   elements.companyModal.classList.remove("is-closing");
   state.selectedCompanyId = null;
-  clearModalSearch();
+  resetModalSearch();
 }
 
 function waitForModalClose() {
@@ -1648,8 +1737,7 @@ function openModal(companyId, options = {}) {
 
   state.selectedCompanyId = companyId;
   state.modalFilter = ["all", "online", "offline"].includes(options.filter) ? options.filter : "all";
-  state.modalSearchTerm = "";
-  updateModalSearchControls();
+  resetModalSearch();
   if (options.layout === "normal" || options.layout === "compact") {
     state.modalLayout = options.layout;
   }
