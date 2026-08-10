@@ -1924,6 +1924,63 @@ h2 {
   outline-offset: 1px;
 }
 
+.modal-clock-search {
+  position: relative;
+  display: flex;
+  flex: 1 1 210px;
+  align-items: center;
+  min-width: min(100%, 210px);
+  max-width: 320px;
+  min-height: 38px;
+  border: 1px solid rgba(120, 188, 255, 0.3);
+  border-radius: 12px;
+  background: rgba(4, 25, 57, 0.52);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.modal-clock-search:focus-within {
+  border-color: rgba(126, 220, 255, 0.78);
+  box-shadow:
+    0 0 0 3px rgba(45, 181, 255, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.modal-clock-search input {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 42px 8px 11px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-main);
+  font: inherit;
+  font-size: 0.82rem;
+}
+
+.modal-clock-search input::placeholder {
+  color: rgba(200, 225, 248, 0.62);
+}
+
+.modal-clock-search-clear {
+  position: absolute;
+  right: 5px;
+  min-width: 32px;
+  min-height: 28px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(120, 188, 255, 0.14);
+  color: var(--text-main);
+  font: inherit;
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+
+.modal-clock-search-clear:hover,
+.modal-clock-search-clear:focus-visible {
+  background: rgba(120, 188, 255, 0.28);
+}
+
 .modal-layout-toggle {
   width: 38px;
   min-width: 38px;
@@ -2703,6 +2760,11 @@ h2 {
 
   .modal-cards-grid.is-compact {
     grid-template-columns: 1fr;
+  }
+
+  .modal-clock-search {
+    flex-basis: 100%;
+    max-width: none;
   }
 
   .modal-clock-row span,

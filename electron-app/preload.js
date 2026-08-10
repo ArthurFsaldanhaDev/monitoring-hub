@@ -7,4 +7,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getPreferences: () => ipcRenderer.invoke("preferences:get"),
   setPreferences: (patch) => ipcRenderer.invoke("preferences:set", patch),
   exportClockImage: (payload) => ipcRenderer.invoke("clock-image:export", payload),
+  stepInterfaceZoom: (direction) => ipcRenderer.invoke(
+    "interface-zoom:step",
+    direction === "in" ? "in" : "out",
+  ),
+  resetInterfaceZoom: () => ipcRenderer.invoke("interface-zoom:reset"),
 });

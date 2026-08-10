@@ -19,6 +19,10 @@ const {
   runPageExportTransaction,
   createExportSuccessResult,
 } = require("./clock-image-pagination");
+const {
+  DEFAULT_INTERFACE_ZOOM_FACTOR,
+  getNextInterfaceZoomFactor,
+} = require("./interface-zoom");
 
 const APP_PORT = 8000;
 const APP_URL = `http://127.0.0.1:${APP_PORT}`;
@@ -59,6 +63,7 @@ let lastShowMainWindowAt = 0;
 let isQuitting = false;
 let stopServerPromise = null;
 let isExplicitQuit = false;
+let mainInterfaceZoomFactor = DEFAULT_INTERFACE_ZOOM_FACTOR;
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 
@@ -626,6 +631,10 @@ function createMainWindow() {
     shell.openExternal(url);
     return { action: "deny" };
   });
+
+  // O zoom da interface pertence apenas a janela principal; as janelas de exportacao
+  // continuam com a escala fixa usada para gerar PNGs.
+  mainWindow.webContents.setZoomFactor(mainInterfaceZoomFactor);
 
   mainWindow.webContents.on("will-navigate", (event, url) => {
     if (isInternalUrl(url)) {
@@ -1618,6 +1627,30 @@ ipcMain.handle("clock-image:export", async (_event, payload) => {
       error: "Nao foi possivel concluir a exportacao das imagens.",
     };
   }
+});
+
+function isMainWindowSender(event) {
+  return Boolean(mainWindow && event.sender === mainWindow.webContents);
+}
+
+ipcMain.handle("interface-zoom:step", (event, direction) => {
+  if (!isMainWindowSender(event)) {
+    return DEFAULT_INTERFACE_ZOOM_FACTOR;
+  }
+
+  mainInterfaceZoomFactor = getNextInterfaceZoomFactor(mainInterfaceZoomFactor, direction);
+  mainWindow.webContents.setZoomFactor(mainInterfaceZoomFactor);
+  return mainInterfaceZoomFactor;
+});
+
+ipcMain.handle("interface-zoom:reset", (event) => {
+  if (!isMainWindowSender(event)) {
+    return DEFAULT_INTERFACE_ZOOM_FACTOR;
+  }
+
+  mainInterfaceZoomFactor = DEFAULT_INTERFACE_ZOOM_FACTOR;
+  mainWindow.webContents.setZoomFactor(mainInterfaceZoomFactor);
+  return mainInterfaceZoomFactor;
 });
 
 app.whenReady().then(async () => {

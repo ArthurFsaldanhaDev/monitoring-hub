@@ -3,6 +3,7 @@
   statusesById: new Map(),
   selectedCompanyId: null,
   modalFilter: "all",
+  modalSearchTerm: "",
   modalLayout: "normal",
   selectedSystem: "DIMEP",
   companySearchTerm: "",
@@ -94,6 +95,8 @@ const elements = {
   showOnlineBtn: document.getElementById("showOnlineBtn"),
   showOfflineBtn: document.getElementById("showOfflineBtn"),
   modalFilters: document.querySelector(".modal-filters"),
+  modalSearch: null,
+  modalSearchClear: null,
   modalLayoutToggle: null,
   modalExportWrapper: null,
   modalExportButton: null,
@@ -983,6 +986,97 @@ function getModalFilterLabel(filter = state.modalFilter) {
   return labels[filter] || labels.all;
 }
 
+function normalizeModalSearchText(value) {
+  return String(value ?? "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLocaleLowerCase("pt-BR")
+    .trim();
+}
+
+function clockMatchesModalSearch(clock, searchTerm = state.modalSearchTerm) {
+  const normalizedTerm = normalizeModalSearchText(searchTerm);
+  if (!normalizedTerm) {
+    return true;
+  }
+
+  return [
+    clock?.name,
+    clock?.code,
+    getClockFabricationNumber(clock),
+  ].some((value) => normalizeModalSearchText(value).includes(normalizedTerm));
+}
+
+function updateModalSearchControls() {
+  if (!elements.modalSearch || !elements.modalSearchClear) {
+    return;
+  }
+
+  elements.modalSearch.value = state.modalSearchTerm;
+  elements.modalSearchClear.classList.toggle("hidden", !state.modalSearchTerm);
+}
+
+function setModalSearchTerm(value) {
+  state.modalSearchTerm = String(value ?? "").trim();
+  updateModalSearchControls();
+  renderModalCards();
+}
+
+function clearModalSearch({ focus = false } = {}) {
+  if (!state.modalSearchTerm && !elements.modalSearch?.value) {
+    return;
+  }
+
+  state.modalSearchTerm = "";
+  updateModalSearchControls();
+  renderModalCards();
+  if (focus) {
+    elements.modalSearch?.focus();
+  }
+}
+
+function getInterfaceZoomDirectionFromWheel(event) {
+  if (!event?.ctrlKey || !event.deltaY) {
+    return null;
+  }
+  return event.deltaY < 0 ? "in" : "out";
+}
+
+function isInterfaceZoomResetShortcut(event) {
+  return Boolean(event?.ctrlKey && !event.altKey && !event.metaKey && event.key === "0");
+}
+
+function setupModalSearchControl() {
+  if (!elements.modalFilters || elements.modalSearch) {
+    return;
+  }
+
+  const wrapper = document.createElement("label");
+  wrapper.className = "modal-clock-search";
+  wrapper.setAttribute("aria-label", "Pesquisar relogio");
+
+  const input = document.createElement("input");
+  input.id = "modalClockSearch";
+  input.type = "search";
+  input.placeholder = "Pesquisar relógio...";
+  input.autocomplete = "off";
+  input.setAttribute("aria-label", "Pesquisar relógio por nome, código ou fabricação");
+  input.addEventListener("input", () => setModalSearchTerm(input.value));
+
+  const clearButton = document.createElement("button");
+  clearButton.type = "button";
+  clearButton.className = "modal-clock-search-clear hidden";
+  clearButton.textContent = "Limpar";
+  clearButton.title = "Limpar pesquisa de relógios";
+  clearButton.setAttribute("aria-label", "Limpar pesquisa de relógios");
+  clearButton.addEventListener("click", () => clearModalSearch({ focus: true }));
+
+  wrapper.append(input, clearButton);
+  elements.modalSearch = input;
+  elements.modalSearchClear = clearButton;
+  elements.modalFilters.appendChild(wrapper);
+}
+
 function hasClockImageExportBridge() {
   return Boolean(window.electronAPI?.exportClockImage);
 }
@@ -1042,7 +1136,8 @@ function buildClockImagePayload(layout) {
       activeClockCount: status.active_clock_count ?? 0,
       updatedAt: status.updated_at || "-",
     },
-    clocks: getModalRows().map((clock) => ({
+    // A pesquisa so filtra o modal; a exportacao preserva o contrato atual de filtros.
+    clocks: getModalRows({ includeSearch: false }).map((clock) => ({
       name: String(clock.name || "-"),
       code: String(clock.code ?? "-"),
       fabricationNumber: getClockFabricationNumber(clock),
@@ -1492,6 +1587,7 @@ function finishModalClose() {
   elements.companyModal.classList.add("hidden");
   elements.companyModal.classList.remove("is-closing");
   state.selectedCompanyId = null;
+  clearModalSearch();
 }
 
 function waitForModalClose() {
@@ -1552,6 +1648,8 @@ function openModal(companyId, options = {}) {
 
   state.selectedCompanyId = companyId;
   state.modalFilter = ["all", "online", "offline"].includes(options.filter) ? options.filter : "all";
+  state.modalSearchTerm = "";
+  updateModalSearchControls();
   if (options.layout === "normal" || options.layout === "compact") {
     state.modalLayout = options.layout;
   }
@@ -1590,18 +1688,20 @@ function openModal(companyId, options = {}) {
   }
 }
 
-function getModalRows() {
+function getModalRows({ includeSearch = true } = {}) {
   const status = getStatus(state.selectedCompanyId);
   if (!status) return [];
 
   const clocks = status.clocks || [];
-  if (state.modalFilter === "online") {
-    return clocks.filter((clock) => clock.is_communicating);
-  }
-  if (state.modalFilter === "offline") {
-    return clocks.filter((clock) => !clock.is_communicating);
-  }
-  return clocks;
+  const statusFiltered = state.modalFilter === "online"
+    ? clocks.filter((clock) => clock.is_communicating)
+    : state.modalFilter === "offline"
+      ? clocks.filter((clock) => !clock.is_communicating)
+      : clocks;
+
+  return includeSearch
+    ? statusFiltered.filter((clock) => clockMatchesModalSearch(clock))
+    : statusFiltered;
 }
 
 function createClockField(label, value) {
@@ -1751,7 +1851,9 @@ function renderModalCards() {
   if (!rows.length) {
     const emptyState = document.createElement("p");
     emptyState.className = "modal-empty-state";
-    emptyState.textContent = "Nenhum relogio encontrado para o filtro selecionado.";
+    emptyState.textContent = state.modalSearchTerm
+      ? "Nenhum relogio encontrado para esta pesquisa."
+      : "Nenhum relogio encontrado para o filtro selecionado.";
     elements.modalCardsGrid.appendChild(emptyState);
     return;
   }
@@ -1836,6 +1938,7 @@ function startClock() {
 
 async function init() {
   state.modalLayout = getStoredModalLayout();
+  setupModalSearchControl();
   setupModalLayoutToggle();
   setupModalExportControls();
   setupOperationPanelInteractions();
@@ -1917,10 +2020,34 @@ document.addEventListener("click", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if (isInterfaceZoomResetShortcut(event)) {
+    event.preventDefault();
+    void window.electronAPI?.resetInterfaceZoom?.();
+    return;
+  }
+
   if (event.key === "Escape") {
+    const searchHasText = Boolean(state.modalSearchTerm || (
+      document.activeElement === elements.modalSearch && elements.modalSearch?.value
+    ));
+    if (searchHasText) {
+      event.preventDefault();
+      clearModalSearch({ focus: document.activeElement === elements.modalSearch });
+      return;
+    }
     closeModal();
   }
 });
+
+document.addEventListener("wheel", (event) => {
+  const direction = getInterfaceZoomDirectionFromWheel(event);
+  if (!direction) {
+    return;
+  }
+
+  event.preventDefault();
+  void window.electronAPI?.stepInterfaceZoom?.(direction);
+}, { capture: true, passive: false });
 
 init();
 
