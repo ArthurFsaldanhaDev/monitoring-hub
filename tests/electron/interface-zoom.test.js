@@ -12,6 +12,8 @@ const {
 const mainSource = fs.readFileSync(path.join(__dirname, "../../electron-app/main.js"), "utf8");
 const preloadSource = fs.readFileSync(path.join(__dirname, "../../electron-app/preload.js"), "utf8");
 const appSource = fs.readFileSync(path.join(__dirname, "../../public/app.js"), "utf8");
+const electronPackage = require("../../electron-app/package.json");
+const electronPackageTemplate = require("../../electron-app/electron-package.json");
 
 function getRendererFunction(name, nextName) {
   const start = appSource.indexOf("function " + name);
@@ -65,4 +67,9 @@ test("IPC do zoom limita o controle a janela principal e preload expoe somente a
   assert.match(preloadSource, /resetInterfaceZoom: \(\) => ipcRenderer\.invoke\("interface-zoom:reset"\)/);
   assert.doesNotMatch(preloadSource, /send:\s*\(/);
   assert.doesNotMatch(preloadSource, /invoke:\s*\(/);
+});
+
+test("empacotamento inclui o modulo permanente de zoom", () => {
+  assert.ok(electronPackage.build.files.includes("interface-zoom.js"));
+  assert.ok(electronPackageTemplate.build.files.includes("interface-zoom.js"));
 });
