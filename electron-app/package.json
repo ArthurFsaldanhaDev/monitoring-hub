@@ -1,6 +1,6 @@
 {
   "name": "painel-monitoria-electron",
-  "version": "1.0.35",
+  "version": "1.0.36",
   "description": "Aplicativo desktop Windows para o Monitoring Hub.",
   "main": "main.js",
   "author": "",
@@ -23,6 +23,9 @@
     "appId": "com.monitoringhub.desktop",
     "productName": "Monitoring Hub",
     "asar": true,
+    "asarUnpack": [
+      "assets/icon.ico"
+    ],
     "directories": {
       "output": "../dist"
     },

@@ -13,4 +13,6 @@ test("empacotamento referencia o icone do aplicativo existente", () => {
   assert.equal(electronPackageTemplate.build.win.icon, "assets/icon.ico");
   assert.ok(electronPackage.build.files.includes("assets/**/*"));
   assert.ok(electronPackageTemplate.build.files.includes("assets/**/*"));
+  assert.ok(electronPackage.build.asarUnpack.includes("assets/icon.ico"));
+  assert.ok(electronPackageTemplate.build.asarUnpack.includes("assets/icon.ico"));
 });
